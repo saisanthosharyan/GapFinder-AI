@@ -1,0 +1,15 @@
+﻿fastapi
+uvicorn[standard]
+sqlalchemy
+pydantic
+pydantic-settings
+python-multipart
+pymupdf
+python-jose[cryptography]
+passlib[bcrypt]
+email-validator
+chromadb
+sentence-transformers
+google-genai
+httpx
+pytest

@@ -1,0 +1,36 @@
+﻿# Environment variables and secrets
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Node.js / Next.js
+node_modules/
+.next/
+out/
+dist/
+.turbo/
+coverage/
+
+# Generated data and databases
+*.db
+*.sqlite
+*.sqlite3
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Logs and operating-system files
+*.log
+.DS_Store
+Thumbs.db
