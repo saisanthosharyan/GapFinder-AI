@@ -34,3 +34,6 @@ backend/uploads/*
 *.log
 .DS_Store
 Thumbs.db
+
+# ChromaDB persistent vector storage
+backend/data/chroma/

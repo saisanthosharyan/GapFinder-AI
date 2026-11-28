@@ -199,6 +199,20 @@ def test_upload_triggers_background_pdf_processing(
         upload_dir,
     )
 
+    # Mock Gemini so this integration test does not require an API key.
+    monkeypatch.setattr(
+        material_processing_service,
+        "extract_topics_from_pages",
+        lambda pages: [
+            {
+                "title": "Biology",
+                "description": "The study of living organisms.",
+                "normalized_name": "biology",
+                "source_page": 1,
+            }
+        ],
+    )
+
     document = pymupdf.open()
     page = document.new_page()
     page.insert_text(
