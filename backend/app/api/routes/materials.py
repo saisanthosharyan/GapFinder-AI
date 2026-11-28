@@ -8,13 +8,16 @@
     status,
 )
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 
 from app.api.dependencies.auth import get_current_user
 from app.core.database import get_db, SessionLocal
 from app.models import User, StudyMaterial
 from app.schemas.material import MaterialResponse
+from app.schemas.rag import AskQuestionRequest, AskQuestionResponse
 from app.services.upload_service import save_uploaded_pdf
 from app.services.material_processing_service import process_study_material
+from app.services.rag_service import answer_material_question, RAGAnswerError
 
 
 router = APIRouter(prefix="/api/materials", tags=["Study Materials"])
@@ -81,3 +84,56 @@ async def upload_study_material(
     )
 
     return material
+
+
+@router.post(
+    "/{material_id}/ask",
+    response_model=AskQuestionResponse,
+)
+def ask_question_about_material(
+    material_id: int,
+    question_data: AskQuestionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    material = db.scalar(
+        select(StudyMaterial).where(
+            StudyMaterial.id == material_id,
+            StudyMaterial.user_id == current_user.id,
+        )
+    )
+
+    if material is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Study material not found.",
+        )
+
+    if material.processing_status != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Study material is not ready for questions yet.",
+        )
+
+    try:
+        result = answer_material_question(
+            user_id=str(current_user.id),
+            material_id=str(material.id),
+            question=question_data.question,
+        )
+
+        return AskQuestionResponse(**result)
+
+    except RAGAnswerError as exc:
+        error_message = str(exc)
+
+        error_status = (
+            status.HTTP_503_SERVICE_UNAVAILABLE
+            if "API key is not configured" in error_message
+            else status.HTTP_502_BAD_GATEWAY
+        )
+
+        raise HTTPException(
+            status_code=error_status,
+            detail=error_message,
+        ) from exc

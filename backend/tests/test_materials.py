@@ -259,3 +259,185 @@ def test_upload_triggers_background_pdf_processing(
 
     finally:
         db.close()
+
+def create_test_material(TestingSessionLocal, owner_email, processing_status="completed"):
+    db = TestingSessionLocal()
+
+    try:
+        owner = db.scalar(
+            select(User).where(User.email == owner_email)
+        )
+
+        assert owner is not None
+
+        material = StudyMaterial(
+            user_id=owner.id,
+            original_filename="biology-notes.pdf",
+            stored_filename="test-biology-notes.pdf",
+            file_type="application/pdf",
+            file_size=100,
+            sha256_hash="a" * 64,
+            processing_status=processing_status,
+        )
+
+        db.add(material)
+        db.commit()
+        db.refresh(material)
+
+        return material.id
+
+    finally:
+        db.close()
+
+
+def register_second_student(test_client):
+    test_client.post(
+        "/api/auth/register",
+        json={
+            "name": "Second Student",
+            "email": "second@example.com",
+            "password": "SecurePass@123",
+        },
+    )
+
+    login = test_client.post(
+        "/api/auth/login",
+        json={
+            "email": "second@example.com",
+            "password": "SecurePass@123",
+        },
+    )
+
+    return {
+        "Authorization": f"Bearer {login.json()['access_token']}"
+    }
+
+
+def test_ask_question_rejected_without_authentication(client):
+    test_client, TestingSessionLocal = client
+
+    create_authenticated_student(test_client)
+
+    material_id = create_test_material(
+        TestingSessionLocal,
+        "upload@example.com",
+    )
+
+    response = test_client.post(
+        f"/api/materials/{material_id}/ask",
+        json={"question": "What is biology?"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_student_cannot_ask_about_another_students_material(
+    client,
+    monkeypatch,
+):
+    test_client, TestingSessionLocal = client
+
+    first_student_headers = create_authenticated_student(test_client)
+    register_second_student(test_client)
+
+    material_id = create_test_material(
+        TestingSessionLocal,
+        "second@example.com",
+    )
+
+    from app.api.routes import materials as materials_routes
+
+    def unexpected_vector_search(**kwargs):
+        pytest.fail("Vector search must not run for another student's material.")
+
+    monkeypatch.setattr(
+        materials_routes,
+        "answer_material_question",
+        unexpected_vector_search,
+    )
+
+    response = test_client.post(
+        f"/api/materials/{material_id}/ask",
+        headers=first_student_headers,
+        json={"question": "What is biology?"},
+    )
+
+    assert response.status_code == 404
+
+
+def test_question_rejected_while_material_is_processing(
+    client,
+    monkeypatch,
+):
+    test_client, TestingSessionLocal = client
+    headers = create_authenticated_student(test_client)
+
+    material_id = create_test_material(
+        TestingSessionLocal,
+        "upload@example.com",
+        processing_status="processing",
+    )
+
+    from app.api.routes import materials as materials_routes
+
+    def unexpected_answer(**kwargs):
+        pytest.fail("Answer generation must not run before processing completes.")
+
+    monkeypatch.setattr(
+        materials_routes,
+        "answer_material_question",
+        unexpected_answer,
+    )
+
+    response = test_client.post(
+        f"/api/materials/{material_id}/ask",
+        headers=headers,
+        json={"question": "What is biology?"},
+    )
+
+    assert response.status_code == 409
+
+
+def test_completed_material_returns_grounded_answer_and_sources(
+    client,
+    monkeypatch,
+):
+    test_client, TestingSessionLocal = client
+    headers = create_authenticated_student(test_client)
+
+    material_id = create_test_material(
+        TestingSessionLocal,
+        "upload@example.com",
+    )
+
+    from app.api.routes import materials as materials_routes
+
+    expected_material_id = material_id
+
+    def mock_answer(user_id, material_id, question):
+        assert user_id == "1"
+        assert material_id == str(expected_material_id)
+        assert question == "What is biology?"
+
+        return {
+            "answer": "Biology is the study of living organisms.",
+            "sources": [{"page_number": 2}],
+        }
+
+    monkeypatch.setattr(
+        materials_routes,
+        "answer_material_question",
+        mock_answer,
+    )
+
+    response = test_client.post(
+        f"/api/materials/{material_id}/ask",
+        headers=headers,
+        json={"question": "What is biology?"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "answer": "Biology is the study of living organisms.",
+        "sources": [{"page_number": 2}],
+    }
