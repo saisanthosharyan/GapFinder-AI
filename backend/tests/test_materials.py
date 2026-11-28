@@ -441,3 +441,43 @@ def test_completed_material_returns_grounded_answer_and_sources(
         "answer": "Biology is the study of living organisms.",
         "sources": [{"page_number": 2}],
     }
+
+
+def test_list_materials_requires_authentication(client):
+    test_client, _ = client
+
+    response = test_client.get("/api/materials")
+
+    assert response.status_code == 401
+
+
+def test_student_can_list_only_their_own_materials(client):
+    test_client, TestingSessionLocal = client
+
+    first_student_headers = create_authenticated_student(test_client)
+    register_second_student(test_client)
+
+    first_material_id = create_test_material(
+        TestingSessionLocal,
+        "upload@example.com",
+    )
+    create_test_material(
+        TestingSessionLocal,
+        "second@example.com",
+    )
+
+    response = test_client.get(
+        "/api/materials",
+        headers=first_student_headers,
+    )
+
+    assert response.status_code == 200
+
+    materials = response.json()
+
+    assert len(materials) == 1
+    assert materials[0]["id"] == first_material_id
+    assert materials[0]["original_filename"] == "biology-notes.pdf"
+    assert materials[0]["processing_status"] == "completed"
+    assert "stored_filename" not in materials[0]
+    assert "file_path" not in materials[0]

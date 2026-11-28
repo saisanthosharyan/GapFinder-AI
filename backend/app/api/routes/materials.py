@@ -22,6 +22,23 @@ from app.services.rag_service import answer_material_question, RAGAnswerError
 
 router = APIRouter(prefix="/api/materials", tags=["Study Materials"])
 
+@router.get("", response_model=list[MaterialResponse])
+def list_study_materials(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    materials = db.scalars(
+        select(StudyMaterial)
+        .where(StudyMaterial.user_id == current_user.id)
+        .order_by(
+            StudyMaterial.uploaded_at.desc(),
+            StudyMaterial.id.desc(),
+        )
+    ).all()
+
+    return materials
+
+
 
 def process_material_in_background(material_id: int):
     db = SessionLocal()
