@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import AuthScreen, { type Student } from "../components/auth-screen";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -13,32 +13,14 @@ const navigation = [
   { label: "Study Plan", icon: "☷" },
 ];
 
-const materials = [
-  {
-    name: "Biology — Cell Structure",
-    detail: "PDF document · 24 pages",
-    date: "Uploaded recently",
-    status: "Ready",
-    color: "purple",
-    icon: "▤",
-  },
-  {
-    name: "Physics — Motion & Force",
-    detail: "PDF document · 18 pages",
-    date: "Uploaded recently",
-    status: "Ready",
-    color: "blue",
-    icon: "▤",
-  },
-  {
-    name: "Chemistry — Atomic Structure",
-    detail: "PDF document · 32 pages",
-    date: "Uploaded recently",
-    status: "Processing",
-    color: "orange",
-    icon: "▤",
-  },
-];
+type StudyMaterial = {
+  id: number;
+  original_filename: string;
+  file_type: string;
+  file_size: number;
+  processing_status: string;
+  uploaded_at: string;
+};
 
 const topics = [
   { name: "Cell Biology", score: 86, status: "Strong", color: "green" },
@@ -50,6 +32,91 @@ export default function Home() {
   const [activePage, setActivePage] = useState("Overview");
   const [user, setUser] = useState<Student | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [materials, setMaterials] = useState<StudyMaterial[]>([]);
+  const [materialsLoading, setMaterialsLoading] = useState(true);
+  const [materialsError, setMaterialsError] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [uploadMessage, setUploadMessage] = useState("");
+
+  const loadMaterials = useCallback(async () => {
+    const token = window.localStorage.getItem("gapfinder_token");
+    if (!token) return;
+
+    try {
+      const response = await fetch(`${API_URL}/api/materials`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (!response.ok) {
+        throw new Error("Could not load your study materials.");
+      }
+
+      const data = (await response.json()) as StudyMaterial[];
+      setMaterials(data);
+      setMaterialsError("");
+    } catch (error) {
+      setMaterialsError(
+        error instanceof Error ? error.message : "Could not load study materials."
+      );
+    } finally {
+      setMaterialsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+
+    const initialLoad = window.setTimeout(() => {
+      void loadMaterials();
+    }, 0);
+
+    const interval = window.setInterval(() => {
+      void loadMaterials();
+    }, 3000);
+
+    return () => {
+      window.clearTimeout(initialLoad);
+      window.clearInterval(interval);
+    };
+  }, [user, loadMaterials]);
+
+  async function uploadMaterial(file: File) {
+    const token = window.localStorage.getItem("gapfinder_token");
+
+    if (!token) {
+      setMaterialsError("Your session has expired. Please sign in again.");
+      return;
+    }
+
+    setUploading(true);
+    setUploadMessage("");
+    setMaterialsError("");
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const response = await fetch(`${API_URL}/api/materials/upload`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.detail || "The PDF could not be uploaded.");
+      }
+
+      await loadMaterials();
+      setUploadMessage(`${file.name} uploaded successfully. Processing has started.`);
+    } catch (error) {
+      setMaterialsError(
+        error instanceof Error ? error.message : "The PDF upload failed."
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -191,7 +258,7 @@ export default function Home() {
                 <span className="stat-icon violet">▤</span>
                 <span className="stat-caption">YOUR LIBRARY</span>
               </div>
-              <div className="stat-number">03</div>
+              <div className="stat-number">{materials.length.toString().padStart(2, "0")}</div>
               <div className="stat-label">Study materials</div>
               <div className="stat-foot">Documents in your workspace</div>
             </article>
@@ -263,33 +330,72 @@ export default function Home() {
               </div>
 
               <div className="panel materials-panel">
-                {materials.map((material, index) => (
-                  <div className="material-row" key={material.name}>
-                    <div className={`file-icon ${material.color}`}>
-                      {material.icon}
+                {materialsLoading && materials.length === 0 && (
+                  <p className="muted">Loading your study materials...</p>
+                )}
+
+                {materialsError && (
+                  <p className="auth-error" role="alert">{materialsError}</p>
+                )}
+
+                {uploadMessage && (
+                  <p className="muted" role="status">{uploadMessage}</p>
+                )}
+
+                {!materialsLoading && materials.length === 0 && !materialsError && (
+                  <p className="muted">
+                    No study materials yet. Upload your first PDF to get started.
+                  </p>
+                )}
+
+                {materials.map((material, index) => {
+                  const isCompleted = material.processing_status === "completed";
+                  const isFailed = material.processing_status === "failed";
+                  const statusLabel = isCompleted
+                    ? "Ready"
+                    : isFailed
+                      ? "Failed"
+                      : "Processing";
+
+                  const fileSize = material.file_size < 1024 * 1024
+                    ? `${Math.max(1, Math.round(material.file_size / 1024))} KB`
+                    : `${(material.file_size / (1024 * 1024)).toFixed(1)} MB`;
+
+                  return (
+                    <div className="material-row" key={material.id}>
+                      <div className="file-icon purple">?</div>
+                      <div className="material-info">
+                        <div className="material-name">
+                          {material.original_filename}
+                        </div>
+                        <div className="material-detail">
+                          {material.file_type.toUpperCase()} document ? {fileSize}
+                        </div>
+                      </div>
+                      <div className="material-meta">
+                        <span className={`status ${isCompleted ? "ready" : "processing"}`}>
+                          <span className="status-dot" />
+                          {statusLabel}
+                        </span>
+                        <span className="material-date">
+                          {new Date(material.uploaded_at).toLocaleDateString()}
+                        </span>
+                      </div>
+                      {index < materials.length - 1 && (
+                        <div className="row-divider" />
+                      )}
                     </div>
-                    <div className="material-info">
-                      <div className="material-name">{material.name}</div>
-                      <div className="material-detail">{material.detail}</div>
-                    </div>
-                    <div className="material-meta">
-                      <span className={`status ${material.status === "Ready" ? "ready" : "processing"}`}>
-                        <span className="status-dot" />
-                        {material.status}
-                      </span>
-                      <span className="material-date">{material.date}</span>
-                    </div>
-                    {index < materials.length - 1 && (
-                      <div className="row-divider" />
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
+
                 <button
                   type="button"
                   className="add-material"
+                  disabled={uploading}
                   onClick={() => document.getElementById("upload-material")?.click()}
                 >
-                  <span>＋</span> Add another study material
+                  <span>?</span>
+                  {uploading ? "Uploading PDF..." : "Add another study material"}
                 </button>
               </div>
 
@@ -407,12 +513,19 @@ export default function Home() {
         type="file"
         accept=".pdf,application/pdf"
         hidden
+        disabled={uploading}
         onChange={(event) => {
           const file = event.target.files?.[0];
+
           if (file) {
-            window.alert(`Upload integration is coming next. Selected: ${file.name}`);
-            event.target.value = "";
+            if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+              setMaterialsError("Please select a PDF file.");
+            } else {
+              void uploadMaterial(file);
+            }
           }
+
+          event.target.value = "";
         }}
       />
     </div>

@@ -1,4 +1,5 @@
-﻿from fastapi import (
+import logging
+from fastapi import (
     APIRouter,
     BackgroundTasks,
     Depends,
@@ -21,6 +22,8 @@ from app.services.rag_service import answer_material_question, RAGAnswerError
 
 
 router = APIRouter(prefix="/api/materials", tags=["Study Materials"])
+
+logger = logging.getLogger(__name__)
 
 @router.get("", response_model=list[MaterialResponse])
 def list_study_materials(
@@ -52,6 +55,10 @@ def process_material_in_background(material_id: int):
         process_study_material(material, db)
 
     except Exception:
+        logger.exception(
+            "Background processing failed for material_id=%s",
+            material_id,
+        )
         db.rollback()
 
     finally:

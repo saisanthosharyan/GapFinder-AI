@@ -1,5 +1,6 @@
 
 import json
+import logging
 import re
 from typing import Any
 
@@ -7,6 +8,9 @@ from google import genai
 from google.genai import types
 
 from app.core.config import settings
+
+
+logger = logging.getLogger(__name__)
 
 
 MAX_INPUT_CHARACTERS = 100_000
@@ -257,6 +261,7 @@ def extract_topics_from_pages(pages: list[dict]) -> list[dict]:
         ) from exc
 
     except Exception as exc:
+        logger.exception("Gemini topic extraction request failed.")
         raise TopicExtractionError(
             "AI topic extraction failed."
         ) from exc
